@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Rally Duel Live</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;600;800&display=swap">
+<style>
+/* Layout: the court fills the phone; you are always at the bottom, your opponent at the top. Summer lawn court, single deliberate look. */
+:root{
+  --bg:#0f2a1c; --court:#2f8f4e; --court2:#2a8347; --line:#f3f6ee; --ink:#f3f6ee; --muted:#b9d3c0;
+  --ball:#e3f23a; --me:#ffffff; --them:#ff8a5c; --gold:#ffd84a;
+  --display:"Anton",Impact,"Arial Narrow",sans-serif; --body:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);overflow:hidden;
+  padding:env(safe-area-inset-top,0) max(12px,env(safe-area-inset-right,0px)) env(safe-area-inset-bottom,0) max(12px,env(safe-area-inset-left,0px));
+  -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;touch-action:none}
+.wrap{height:100%;max-width:520px;margin:0 auto;display:flex;flex-direction:column;gap:8px;padding-block:8px}
+header{display:flex;justify-content:space-between;align-items:center}
+h1{font-family:var(--display);font-weight:400;font-size:1.7rem;margin:0;text-transform:uppercase;letter-spacing:.03em}
+h1 span{color:var(--ball)}
+.score{font-family:var(--display);font-size:1.8rem;font-variant-numeric:tabular-nums;display:flex;gap:10px;align-items:center}
+.score .me{color:var(--me)}.score .them{color:var(--them)}.score small{font-family:var(--body);font-size:.7rem;color:var(--muted)}
+.stage{position:relative;flex:1;min-height:0;display:flex;justify-content:center}
+canvas{display:block;border-radius:14px;touch-action:none}
+.overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:20px;background:rgba(10,30,20,.86);border-radius:14px}
+.overlay h2{font-family:var(--display);font-weight:400;font-size:clamp(1.8rem,8vw,2.6rem);margin:0;text-transform:uppercase;line-height:1.05}
+.overlay p{margin:0;max-width:24em;line-height:1.5}
+.row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+button{font:800 1rem var(--body);border:0;border-radius:999px;padding:14px 22px;cursor:pointer;background:var(--ball);color:#1d2400}
+button.ghost{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 2px var(--muted)}
+button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.link{font-size:.85rem;word-break:break-all;background:#0b2116;border-radius:10px;padding:10px;color:var(--muted);max-width:100%;-webkit-user-select:all;user-select:all}
+.small{color:var(--muted);font-size:.8rem}
+.status{color:var(--muted);font-size:.8rem;text-align:center;min-height:1.2em;margin:0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Rally <span>Duel</span></h1>
+    <div class="score"><span class="them" id="sThem">0</span><small id="sLbl">first to 7</small><span class="me" id="sMe">0</span></div>
+  </header>
+  <div class="stage" id="stage">
+    <canvas id="cv" aria-label="Tennis court. You are at the bottom. Drag to move your racket."></canvas>
+    <div class="overlay" id="ov"></div>
+  </div>
+  <p class="status" id="status"></p>
+</div>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+(()=>{
+const $=id=>document.getElementById(id);
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const FH=1.6, PW=0.22, PH=0.018, BR=0.022, YTOP=0.1, YBOT=1.5, WIN=7, PREFIX='rallyduel-';
+
+// ---------- shared game model; the host (or the local game) runs it ----------
+function newGame(){return{pb:0.5,pt:0.5,vb:0,vt:0,score:[0,0],ball:{x:.5,y:FH/2,vx:0,vy:0,spin:0},phase:'serve',t:1.0,server:0,speed:0.9,hits:0,msg:''}}
+// Spin: moving your racket sideways as you hit makes the ball curve in the air.
+const SPIN_GAIN=1.1, SPIN_MAX=3.2, SPIN_DECAY=0.55;
+// player 0 = bottom (host / local player 1), player 1 = top (guest / local player 2)
+function serveBall(g){const dir=g.server===0?1:-1;           // serve towards the player who lost the point
+  const a=(Math.random()-.5)*0.8;g.speed=0.9;g.hits=0;
+  g.ball={x:.5,y:FH/2,vx:Math.sin(a)*g.speed,vy:Math.cos(a)*g.speed*dir,spin:0};g.phase='play';g.msg=''}
+function stepGame(g,dt){
+  if(g.phase==='serve'){g.t-=dt;if(g.t<=0)serveBall(g);return}
+  if(g.phase!=='play')return;
+  const b=g.ball;
+  if(b.spin){b.vx+=b.spin*dt;b.spin*=Math.exp(-SPIN_DECAY*dt);const lim=g.speed*0.9;b.vx=Math.max(-lim,Math.min(lim,b.vx))}
+  b.x+=b.vx*dt;b.y+=b.vy*dt;
+  if(b.x<BR){b.x=2*BR-b.x;b.vx=-b.vx;g.ev='wall'}if(b.x>1-BR){b.x=2*(1-BR)-b.x;b.vx=-b.vx;g.ev='wall'}
+  const hit=(px,py,down,vel)=>{ if(Math.abs(b.x-px)<=PW/2+BR){const off=Math.max(-1,Math.min(1,(b.x-px)/(PW/2)));
+      g.hits++;g.speed=Math.min(2.6,g.speed*1.06);const a=off*1.05;b.vx=Math.sin(a)*g.speed;b.vy=Math.cos(a)*g.speed*(down?1:-1);b.y=py+(down?BR:-BR);
+      b.spin=Math.max(-SPIN_MAX,Math.min(SPIN_MAX,vel*SPIN_GAIN));g.ev=Math.abs(b.spin)>1?'spin':'hit';return true}return false};
+  if(b.vy>0&&b.y>=YBOT-BR&&b.y<YBOT+0.03){hit(g.pb,YBOT-BR,false,g.vb)}
+  if(b.vy<0&&b.y<=YTOP+BR&&b.y>YTOP-0.03){hit(g.pt,YTOP+BR,true,g.vt)}
+  if(b.y>FH+0.05){point(g,1)} else if(b.y<-0.05){point(g,0)}
+}
+function point(g,p){g.score[p]++;g.ev='point';g.server=1-p;
+  if(g.score[p]>=WIN){g.phase='over';g.winner=p}else{g.phase='serve';g.t=1.1}}
+
+// ---------- app state ----------
+let mode='menu', game=null, flip=false, myX=0.5, oppX=0.5, peer=null, conn=null, view=null, lastSend=0, code='';
+const local={pointers:{}};
+function setStatus(t){$('status').textContent=t}
+function show(html){const o=$('ov');o.innerHTML=html;o.hidden=false}
+function hide(){$('ov').hidden=true}
+function scoreUI(me,them,lbl){$('sMe').textContent=me;$('sThem').textContent=them;$('sLbl').textContent=lbl||'first to '+WIN}
+
+function menu(){
+  mode='menu';cleanup();scoreUI(0,0);
+  const m=/^#live-([a-z0-9]{6})$/.exec(location.hash);
+  if(m){join(m[1]);return}
+  show(`<h2>Live tennis</h2><p>Play someone in real time. You're always at the bottom. Drag to move your racket. <b>Swipe sideways as you hit and the ball curves</b>: that's spin. Hit off the edge of the racket to angle it.</p>
+   <div class="row"><button id="bHost">Play a friend</button><button class="ghost" id="bLocal">Same phone</button></div>
+   <p class="small">"Play a friend" gives you a link to send. The game starts when they open it.</p>`);
+  $('bHost').onclick=host;$('bLocal').onclick=startLocal;
+}
+function cleanup(){try{conn&&conn.close()}catch(e){}try{peer&&peer.destroy()}catch(e){}conn=null;peer=null}
+
+// ---------- same phone ----------
+function startLocal(){mode='local';flip=false;game=newGame();hide();setStatus('Bottom player: bottom half. Top player: top half.');initAudio()}
+
+// ---------- online: host ----------
+function randCode(){const a='abcdefghjkmnpqrstuvwxyz23456789';let s='';for(let i=0;i<6;i++)s+=a[Math.floor(Math.random()*a.length)];return s}
+function shareUrl(c){return location.origin+location.pathname+'#live-'+c}
+function host(){
+  if(!window.Peer){show(`<h2>Can't connect</h2><p>The connection library didn't load. Check your internet and try again.</p><div class="row"><button id="bBack">Back</button></div>`);$('bBack').onclick=menu;return}
+  initAudio();code=randCode();mode='hosting';
+  show(`<h2>Waiting for your friend</h2><p>Send them this link. The match starts as soon as they open it.</p><div class="link" id="lk">${shareUrl(code)}</div>
+   <div class="row"><button id="bCopy">Copy link</button><button class="ghost" id="bBack">Cancel</button></div><p class="small" id="hs">Connecting…</p>`);
+  $('bBack').onclick=()=>{location.hash='';menu()};
+  $('bCopy').onclick=()=>{const t=`Fancy a game of tennis? Tap to play me live: ${shareUrl(code)}`;navigator.clipboard?.writeText(t).then(()=>$('bCopy').textContent='Copied, paste it to them',()=>{$('bCopy').textContent='Select the link above'})};
+  peer=new Peer(PREFIX+code,{debug:0});
+  peer.on('open',()=>{$('hs')&&($('hs').textContent='Ready. Waiting for them to open the link…')});
+  peer.on('error',e=>{if(e.type==='unavailable-id'){cleanup();host();return}$('hs')&&($('hs').textContent='Connection problem: '+e.type+'. Try again.')});
+  peer.on('connection',c=>{if(conn){c.close();return}conn=c;
+    c.on('open',()=>{mode='host';flip=false;game=newGame();hide();setStatus('Live: you are at the bottom.');
+      c.on('data',d=>{if(d&&d.t==='p'&&typeof d.x==='number')oppX=Math.max(0,Math.min(1,d.x))});});
+    c.on('close',()=>lost());c.on('error',()=>lost());});
+}
+// ---------- online: guest ----------
+function join(c){
+  code=c;mode='joining';initAudio();
+  show(`<h2>Joining the match…</h2><p>Connecting to your friend's game.</p><p class="small" id="js"></p><div class="row"><button class="ghost" id="bBack">Cancel</button></div>`);
+  $('bBack').onclick=()=>{location.hash='';menu()};
+  if(!window.Peer){$('js').textContent='The connection library didn\'t load. Check your internet.';return}
+  peer=new Peer({debug:0});
+  const fail=t=>{show(`<h2>Couldn't join</h2><p>${t}</p><div class="row"><button id="bRetry">Try again</button><button class="ghost" id="bHome">Start my own game</button></div>`);
+    $('bRetry').onclick=()=>{cleanup();join(code)};$('bHome').onclick=()=>{location.hash='';menu()}};
+  const timer=setTimeout(()=>{if(mode==='joining')fail('No answer. Your friend may have closed the game. Ask them for a new link.')},12000);
+  peer.on('open',()=>{conn=peer.connect(PREFIX+c,{reliable:false,serialization:'json'});
+    conn.on('open',()=>{clearTimeout(timer);mode='guest';flip=true;hide();setStatus('Live: you are at the bottom.');
+      conn.on('data',d=>{if(d&&d.t==='s')view=d});});
+    conn.on('close',()=>lost());conn.on('error',()=>lost());});
+  peer.on('error',e=>{clearTimeout(timer);fail(e.type==='peer-unavailable'?'That game has ended or the link is old. Ask your friend for a new link.':'Connection problem ('+e.type+').')});
+}
+function lost(){if(mode==='host'||mode==='guest'){mode='lost';show(`<h2>Connection lost</h2><p>Your friend left or the connection dropped.</p><div class="row"><button id="bHome">Back to start</button></div>`);$('bHome').onclick=()=>{location.hash='';menu()}}}
+function endScreen(won,a,b){show(`<h2>${won?'You win!':'They win'}</h2><p>${a} – ${b}</p><div class="row"><button id="bAgain">Rematch</button><button class="ghost" id="bHome">Leave</button></div><p class="small">Rematch starts when the host taps it.</p>`);
+  $('bAgain').onclick=()=>{if(mode==='host'||mode==='local'){game=newGame();hide()}else{$('bAgain').textContent='Waiting for host…'}};
+  $('bHome').onclick=()=>{location.hash='';menu()}}
+
+// ---------- input: each player drags on their own side ----------
+const cv=$('cv'),ctx=cv.getContext('2d');let W=0,H=0,dpr=1;
+function toField(e){const b=cv.getBoundingClientRect();return{x:(e.clientX-b.left)/b.width,y:(e.clientY-b.top)/b.height}}
+function onPtr(e){if(!(mode==='local'||mode==='host'||mode==='guest'))return;const f=toField(e);
+  if(mode==='local'){const x=Math.max(0,Math.min(1,f.x));if(f.y<0.5)game.pt=x;else game.pb=x;return}
+  myX=Math.max(0,Math.min(1,f.x));}
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture?.(e.pointerId);onPtr(e)});
+cv.addEventListener('pointermove',e=>{if(e.pointerType==='mouse'||e.buttons||e.pressure>0)onPtr(e)});
+addEventListener('keydown',e=>{if(e.key==='ArrowLeft')myX=Math.max(0,myX-0.06);if(e.key==='ArrowRight')myX=Math.min(1,myX+0.06)});
+addEventListener('hashchange',()=>{if(mode==='menu')menu()});
+
+// ---------- sound ----------
+let ac=null;function initAudio(){if(ac)return;try{ac=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}}
+function sfx(k){if(!ac)return;const o=ac.createOscillator(),g=ac.createGain(),f={hit:520,spin:760,wall:380,point:200}[k]||300;o.type='square';o.frequency.value=f;
+  g.gain.setValueAtTime(.07,ac.currentTime);g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+(k==='point'?.3:.07));o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+.35)}
+
+// ---------- loop ----------
+function resize(){dpr=Math.min(2,devicePixelRatio||1);const st=$('stage');H=st.clientHeight;W=Math.min(st.clientWidth,H/FH);H=W*FH;
+  cv.width=W*dpr;cv.height=H*dpr;cv.style.width=W+'px';cv.style.height=H+'px';ctx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',resize);
+let last=performance.now(),overShown=false,trail=[],spinAng=0;
+function frame(t){requestAnimationFrame(frame);const dt=Math.min(.033,(t-last)/1000);last=t;
+  let s=null; // what to draw, in field coordinates
+  if(mode==='local'||mode==='host'){
+    if(mode==='host'){game.pb=myX;game.pt=1-oppX}          // guest's view is rotated, so mirror its x
+    // racket speed (smoothed) feeds the spin
+    if(dt>0){const sm=0.35;game.vb+=((game.pb-(game.lpb??game.pb))/dt-game.vb)*sm;game.vt+=((game.pt-(game.lpt??game.pt))/dt-game.vt)*sm}
+    game.lpb=game.pb;game.lpt=game.pt;
+    for(let k=0;k<4;k++)stepGame(game,dt/4);
+    if(game.ev){sfx(game.ev);game.ev=null}
+    s={b:game.ball,pb:game.pb,pt:game.pt,sc:game.score,ph:game.phase,w:game.winner,sp:game.ball.spin||0};
+    if(mode==='host'&&conn&&t-lastSend>33){lastSend=t;try{conn.send({t:'s',b:[+s.b.x.toFixed(4),+s.b.y.toFixed(4)],pb:+s.pb.toFixed(3),pt:+s.pt.toFixed(3),sc:s.sc,ph:s.ph,w:s.w,sp:+s.sp.toFixed(2)})}catch(e){}}
+  } else if(mode==='guest'){
+    if(conn&&t-lastSend>33){lastSend=t;try{conn.send({t:'p',x:+myX.toFixed(3)})}catch(e){}}
+    if(view){s={b:{x:view.b[0],y:view.b[1]},pb:view.pb,pt:1-myX,sc:view.sc,ph:view.ph,w:view.w,sp:view.sp||0}}
+  }
+  draw(s);
+  if(s){const me=flip?1:0;
+    if(mode==='local')scoreUI(s.sc[0],s.sc[1],'bottom vs top');else scoreUI(s.sc[me],s.sc[1-me]);
+    if(s.ph==='over'&&!overShown){overShown=true;const meWon=mode==='local'?null:(s.w===me);
+      if(mode==='local')show(`<h2>${s.w===0?'Bottom':'Top'} player wins</h2><p>${s.sc[0]} – ${s.sc[1]}</p><div class="row"><button id="bAgain">Play again</button><button class="ghost" id="bHome">Menu</button></div>`),$('bAgain').onclick=()=>{game=newGame();hide()},$('bHome').onclick=menu;
+      else endScreen(meWon,s.sc[me],s.sc[1-me]);}
+    if(s.ph!=='over'&&overShown){overShown=false;hide()}}
+}
+function draw(s){
+  if(!W)resize();ctx.clearRect(0,0,W,H);const X=v=>v*W,Y=v=>v*W;
+  ctx.save();if(flip){ctx.translate(W,H);ctx.rotate(Math.PI)}
+  for(let k=0;k<8;k++){ctx.fillStyle=k%2?css('--court'):css('--court2');ctx.fillRect(0,Y(k*FH/8),W,Y(FH/8)+1)}
+  ctx.strokeStyle=css('--line');ctx.lineWidth=3;ctx.strokeRect(X(.04),Y(.04),X(.92),Y(FH-.08));
+  ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(X(.5),Y(.42));ctx.lineTo(X(.5),Y(FH-.42));ctx.moveTo(X(.04),Y(.42));ctx.lineTo(X(.96),Y(.42));ctx.moveTo(X(.04),Y(FH-.42));ctx.lineTo(X(.96),Y(FH-.42));ctx.stroke();
+  ctx.fillStyle='rgba(255,255,255,.85)';ctx.fillRect(0,Y(FH/2)-2,W,4);
+  if(s){
+    const mine=flip?'--them':'--me',theirs=flip?'--me':'--them';
+    const r=(x,y,c)=>{ctx.fillStyle=css(c);ctx.beginPath();ctx.roundRect?ctx.roundRect(X(x-PW/2),Y(y)-5,X(PW),10,5):ctx.rect(X(x-PW/2),Y(y)-5,X(PW),10);ctx.fill()};
+    r(s.pb,YBOT,mine);r(s.pt,YTOP,theirs);
+    if(s.ph==='play'){
+      // curved trail shows the spin
+      trail.push([s.b.x,s.b.y]);if(trail.length>14)trail.shift();
+      const sp=Math.min(1,Math.abs(s.sp||0)/SPIN_MAX);
+      for(let i=1;i<trail.length;i++){ctx.strokeStyle=`rgba(227,242,58,${(i/trail.length)*(.25+.5*sp)})`;ctx.lineWidth=X(BR)*1.6*(i/trail.length);ctx.lineCap='round';
+        ctx.beginPath();ctx.moveTo(X(trail[i-1][0]),Y(trail[i-1][1]));ctx.lineTo(X(trail[i][0]),Y(trail[i][1]));ctx.stroke()}
+      ctx.fillStyle='rgba(0,0,0,.25)';ctx.beginPath();ctx.ellipse(X(s.b.x)+4,Y(s.b.y)+6,X(BR),X(BR)*.6,0,0,7);ctx.fill();
+      ctx.fillStyle=css('--ball');ctx.beginPath();ctx.arc(X(s.b.x),Y(s.b.y),X(BR),0,7);ctx.fill();
+      // seam rotates with spin
+      spinAng+=(s.sp||0)*0.25;ctx.strokeStyle='rgba(255,255,255,.85)';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(X(s.b.x),Y(s.b.y),X(BR)*.7,spinAng,spinAng+Math.PI*.9);ctx.stroke();
+    } else trail.length=0;
+  }
+  ctx.restore();
+}
+resize();menu();requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
