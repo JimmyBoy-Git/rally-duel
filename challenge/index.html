@@ -38,6 +38,10 @@ input::placeholder{color:#6f9a7e}
 .link{font-size:.8rem;word-break:break-all;background:#0b2116;border-radius:10px;padding:10px;max-width:100%;color:var(--muted)}
 .hint{color:var(--muted);font-size:.8rem;text-align:center;margin:0}
 .vs{color:var(--gold);font-weight:800}
+.board{display:flex;flex-direction:column;gap:2px;width:100%;max-width:18em;font-variant-numeric:tabular-nums;text-align:left}
+.board div{display:flex;justify-content:space-between;gap:10px;padding:4px 10px;border-radius:8px;background:#0b2116}
+.board div.mine{background:var(--ball);color:#1d2400}
+.overlay{overflow-y:auto}
 </style>
 
 <div class="wrap">
@@ -79,32 +83,48 @@ const makeCode=(seed,score,name)=>`v1-${seed}-${score}-${name}`;
 const cleanName=s=>(s||'').replace(/[^A-Za-z0-9]/g,'').slice(0,12);
 
 // ---- state ----
-let seed=0,chal=null,phase='menu',i=0,score=0,ball=null,px=0.5,targetX=0.5,t0=0,beatShown=false,keys={};
+let seed=0,chal=null,phase='menu',i=0,score=0,ball=null,px=0.5,targetX=0.5,t0=0,beatShown=false,keys={},hits=[],daily=false;
+// ---- daily board (works on the public site; hidden inside the private preview) ----
+const BOARD='https://rally-duel-board.rallyduel.workers.dev';
+const todaySeed=()=>+new Date().toISOString().slice(0,10).replace(/-/g,'');
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function getBoard(){if(onPreview)return null;try{const r=await fetch(BOARD+'/board');return r.ok?await r.json():null}catch(e){return null}}
+function boardHtml(list,me){if(!list||!list.length)return '<p class="hint">No scores yet. Be the first.</p>';
+  return '<div class="board">'+list.slice(0,10).map((e,k)=>`<div class="${me&&e.name===me.name&&e.score===me.score?'mine':''}"><span>${k+1}. ${esc(e.name)}</span><b>${e.score}</b></div>`).join('')+'</div>'}
 function setScore(){$('score').textContent=score}
 function show(html){const o=$('ov');o.innerHTML=html;o.hidden=false}
 function hide(){$('ov').hidden=true}
 function menu(){
   phase='menu';chal=parseCode(location.hash);
-  if(chal){seed=chal.seed;$('toBeatBox').hidden=false;$('toBeatLbl').textContent=chal.name;$('toBeat').textContent=chal.score;
+  if(chal){seed=chal.seed;daily=false;$('toBeatBox').hidden=false;$('toBeatLbl').textContent=chal.name;$('toBeat').textContent=chal.score;
     show(`<h2><span class="vs">${chal.name}</span> returned</h2><div class="big">${chal.score}</div><p>You'll face exactly the same serves. Beat ${chal.score} and send it back.</p><div class="row"><button id="go">Take the challenge</button></div>`);
-  }else{seed=1+Math.floor(Math.random()*999999);$('toBeatBox').hidden=true;
-    show(`<h2>Return the serve</h2><p>The machine serves faster and faster. Drag to move your racket. One miss and you're out.</p><p>Then send your exact serves to a friend and see who lasts longer.</p><div class="row"><button id="go">Play</button><button class="ghost" id="code">I have a code</button></div>`);
+  }else{seed=1+Math.floor(Math.random()*999999);$('toBeatBox').hidden=true;daily=false;
+    show(`<h2>Return the serve</h2><p>The machine serves faster and faster. Drag to move your racket. One miss and you're out.</p>
+     <div class="row"><button id="daily">Today's serves</button><button class="ghost" id="go">Practice</button><button class="ghost" id="code">I have a code</button></div>
+     <p class="hint">Today's serves are the same for everyone. Top scores go on the daily board.</p><div id="mb"></div>`);
+    $('daily').onclick=()=>{daily=true;seed=todaySeed();start()};
+    getBoard().then(b=>{const el=$('mb');if(!el||!b)return;el.innerHTML='<p class="hint"><b>Today\'s top</b></p>'+boardHtml(b.today)});
     $('code').onclick=()=>{show(`<h2>Enter a challenge code</h2><input id="ci" placeholder="v1-123456-23-Sam" aria-label="Challenge code"><div class="row"><button id="cgo">Play it</button><button class="ghost" id="cback">Back</button></div><p id="cerr" class="hint"></p>`);
       $('cgo').onclick=()=>{const c=parseCode($('ci').value);if(!c){$('cerr').textContent='That code doesn\'t look right. It should look like v1-123456-23-Sam.';return}location.hash=$('ci').value.trim();menu()};$('cback').onclick=menu}}
   $('go').onclick=start;
 }
-function start(){hide();phase='play';i=0;score=0;setScore();beatShown=false;px=targetX=0.5;nextServe(0.6);initAudio()}
+function start(){hide();phase='play';i=0;score=0;hits=[];setScore();beatShown=false;px=targetX=0.5;nextServe(0.6);initAudio()}
 function nextServe(delay){const s=serve(seed,i);ball={x:s.x0,y:0.1,vx:s.vx,vy:s.vy,state:'wait',t:delay,s}}
 function over(){phase='over';sfx('miss');
   const name=cleanName(store.get('rd-name',''));
   let head;
   if(chal){head=score>chal.score?`<h2>You beat ${chal.name}!</h2>`:score===chal.score?`<h2>Dead heat with ${chal.name}</h2>`:`<h2>${chal.name} wins this one</h2>`}
-  else head=`<h2>Rally over</h2>`;
+  else head=`<h2>${daily?'Today\'s serves':'Rally over'}</h2>`;
   show(`${head}<div class="big">${score}</div><p>${chal?`${chal.name} ${chal.score} · you ${score}`:'serves returned'}</p>
    <input id="nm" maxlength="12" placeholder="Your name" value="${name}" aria-label="Your name">
-   <div class="row"><button id="send">${chal?'Send it back':'Challenge a friend'}</button><button class="ghost" id="again">Play again</button></div>
-   <div id="out" hidden></div>`);
-  $('again').onclick=()=>{if(!chal)seed=1+Math.floor(Math.random()*999999);start()};
+   <div class="row">${daily&&!onPreview?'<button id="post">Post to today\'s board</button>':''}<button ${daily&&!onPreview?'class="ghost" ':''}id="send">${chal?'Send it back':'Challenge a friend'}</button><button class="ghost" id="again">${daily?'Menu':'Play again'}</button></div>
+   <div id="out" hidden></div><div id="bd"></div>`);
+  $('again').onclick=()=>{if(daily){menu();return}if(!chal)seed=1+Math.floor(Math.random()*999999);start()};
+  if($('post'))$('post').onclick=async()=>{const n=cleanName($('nm').value)||'Someone';store.set('rd-name',n);const b=$('post');b.disabled=true;b.textContent='Posting…';
+    try{const r=await fetch(BOARD+'/score',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({day:seed,name:n,hits})});const j=await r.json();
+      if(!r.ok){b.textContent=j.error||'Could not post';return}
+      b.textContent=`You're #${j.rankDay} today`;const bd=await getBoard();if(bd)$('bd').innerHTML='<p class="hint"><b>Today\'s board</b></p>'+boardHtml(bd.today,{name:n,score})+'<p class="hint"><b>This week</b></p>'+boardHtml(bd.week,{name:n,score});
+    }catch(e){b.textContent='No connection. Try again.';b.disabled=false}};
   $('send').onclick=()=>{const n=cleanName($('nm').value)||'Someone';store.set('rd-name',n);
     // a rematch keeps the same serves so the comparison stays fair
     const code=makeCode(seed,score,n),url=BASE+'#'+code;
@@ -140,7 +160,7 @@ function step(dt){
   ball.x+=ball.vx*dt;ball.y+=ball.vy*dt;
   if(ball.x<BR){ball.x=2*BR-ball.x;ball.vx=-ball.vx}if(ball.x>1-BR){ball.x=2*(1-BR)-ball.x;ball.vx=-ball.vx}
   if(ball.state==='in'&&ball.y>=PY){
-    if(Math.abs(ball.x-px)<=w/2+BR){score++;setScore();sfx('hit');ball.state='back';ball.t=0.42;ball.bx=ball.x;
+    if(Math.abs(ball.x-px)<=w/2+BR){score++;hits.push(+px.toFixed(4));setScore();sfx('hit');ball.state='back';ball.t=0.42;ball.bx=ball.x;
       if(chal&&!beatShown&&score>chal.score){beatShown=true;sfx('beat')}}
     else ball.state='out';
   }
