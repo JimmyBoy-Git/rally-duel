@@ -97,7 +97,8 @@ function menu(){
   if(m){join(m[1]);return}
   show(`<h2>Live tennis</h2><p>Play someone in real time. You're always at the bottom. Drag to move your racket. <b>Swipe sideways as you hit and the ball curves</b>: that's spin. Hit off the edge of the racket to angle it.</p>
    <div class="row"><button id="bHost">Play a friend</button><button class="ghost" id="bLocal">Same phone</button></div>
-   <p class="small">"Play a friend" gives you a link to send. The game starts when they open it.</p>`);
+   <p class="small">"Play a friend" gives you a link to send. The game starts when they open it.</p>
+   <p class="small">Also try: <a href="challenge/" style="color:var(--ball)">Beat my serves</a> · <a href="double-down/" style="color:var(--ball)">Double Down</a></p>`);
   $('bHost').onclick=host;$('bLocal').onclick=startLocal;
 }
 function cleanup(){try{conn&&conn.close()}catch(e){}try{peer&&peer.destroy()}catch(e){}conn=null;peer=null}

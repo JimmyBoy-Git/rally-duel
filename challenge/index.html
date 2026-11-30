@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"></head><body>
+<title>Rally Duel</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;600;800&display=swap">
+<style>
+/* Layout: a vertical grass court is the whole game; scoreline above, challenge panel below. Single deliberate look: summer lawn court. */
+:root{
+  --bg:#0f2a1c; --court:#2f8f4e; --court2:#2a8347; --line:#f3f6ee; --ink:#f3f6ee; --muted:#b9d3c0;
+  --ball:#e3f23a; --paddle:#ffffff; --machine:#ff6b4a; --panel:#173b28; --gold:#ffd84a;
+  --display:"Anton",Impact,"Arial Narrow",sans-serif; --body:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+  color-scheme:dark;
+}
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
+  -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+.wrap{max-width:480px;margin:0 auto;padding-block:10px 24px;display:flex;flex-direction:column;gap:10px}
+header{display:flex;justify-content:space-between;align-items:center;gap:10px}
+h1{font-family:var(--display);font-weight:400;font-size:2.1rem;letter-spacing:.03em;margin:0;line-height:1;text-transform:uppercase}
+h1 span{color:var(--ball)}
+.sb{display:flex;gap:14px;font-variant-numeric:tabular-nums;align-items:baseline}
+.sb b{font-family:var(--display);font-weight:400;font-size:2rem;line-height:1}
+.sb small{display:block;font-size:.7rem;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
+.stage{position:relative;border-radius:16px;overflow:hidden;touch-action:none;background:var(--court)}
+canvas{display:block;width:100%}
+.overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:20px;background:rgba(10,30,20,.82)}
+.overlay h2{font-family:var(--display);font-weight:400;font-size:clamp(1.8rem,7vw,2.6rem);margin:0;text-transform:uppercase;line-height:1.05}
+.overlay p{margin:0;max-width:26em;line-height:1.5}
+.overlay .big{font-family:var(--display);font-size:4rem;line-height:1;color:var(--ball)}
+.row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+button{font:800 1rem var(--body);border:0;border-radius:999px;padding:14px 24px;cursor:pointer;background:var(--ball);color:#1d2400}
+button.ghost{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 2px var(--muted)}
+button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+input{font:600 1rem var(--body);padding:12px 14px;border-radius:12px;border:0;background:#0b2116;color:var(--ink);width:12em;text-align:center}
+input::placeholder{color:#6f9a7e}
+.link{font-size:.8rem;word-break:break-all;background:#0b2116;border-radius:10px;padding:10px;max-width:100%;color:var(--muted)}
+.hint{color:var(--muted);font-size:.8rem;text-align:center;margin:0}
+.vs{color:var(--gold);font-weight:800}
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Rally <span>Duel</span></h1>
+    <div class="sb"><div><small>Returned</small><b id="score">0</b></div><div id="toBeatBox" hidden><small id="toBeatLbl">To beat</small><b id="toBeat" class="vs">0</b></div></div>
+  </header>
+  <div class="stage" id="stage">
+    <canvas id="cv" aria-label="Tennis court. Move your racket left and right to return serves."></canvas>
+    <div class="overlay" id="ov"></div>
+  </div>
+  <p class="hint">Drag anywhere on the court (or use ← →) to move your racket. Miss one serve and you're out.</p>
+</div>
+
+<script>
+(()=>{
+const $=id=>document.getElementById(id);
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const store={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+// Where challenge links point. On our own site this is the page itself; inside the private preview it is the preview link.
+const PREVIEW_URL='https://claude.ai/artifact/4gcTYRZbm5eLUUFHXpJXDL';
+const onPreview=!/^https?:$/.test(location.protocol)||/claude|anthropic|usercontent/.test(location.hostname);
+const BASE=onPreview?PREVIEW_URL:location.origin+location.pathname;
+
+// ---- deterministic serves: everyone with the same seed faces identical serves ----
+function rng(seed){let a=seed>>>0;return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const FH=1.6, PY=1.48, BR=0.022;           // field is 1 wide, 1.6 tall; racket line; ball radius
+function serve(seed,i){const r=rng(seed*7919+i*104729+1);
+  const x0=0.2+0.6*r(), tx=-0.35+1.7*r();     // target beyond the walls makes it bounce
+  const base=i<40?0.85+0.045*i:2.65+0.025*(i-40);   // keeps getting harder so even great players finish
+  const speed=Math.min(5,base)*(0.92+0.16*r());
+  const dx=tx-x0, dy=PY-0.1, L=Math.hypot(dx,dy);
+  return{x0,vx:dx/L*speed,vy:dy/L*speed,speed}}
+const racketW=i=>Math.max(0.10,0.24-0.0028*i);
+
+// ---- challenge codes: v1-SEED-SCORE-NAME (letters, digits, hyphens only) ----
+function parseCode(s){const m=/^v1-(\d{1,9})-(\d{1,4})-([A-Za-z0-9]{1,12})$/.exec((s||'').replace(/^#/,'').trim());return m?{seed:+m[1],score:+m[2],name:m[3]}:null}
+const makeCode=(seed,score,name)=>`v1-${seed}-${score}-${name}`;
+const cleanName=s=>(s||'').replace(/[^A-Za-z0-9]/g,'').slice(0,12);
+
+// ---- state ----
+let seed=0,chal=null,phase='menu',i=0,score=0,ball=null,px=0.5,targetX=0.5,t0=0,beatShown=false,keys={};
+function setScore(){$('score').textContent=score}
+function show(html){const o=$('ov');o.innerHTML=html;o.hidden=false}
+function hide(){$('ov').hidden=true}
+function menu(){
+  phase='menu';chal=parseCode(location.hash);
+  if(chal){seed=chal.seed;$('toBeatBox').hidden=false;$('toBeatLbl').textContent=chal.name;$('toBeat').textContent=chal.score;
+    show(`<h2><span class="vs">${chal.name}</span> returned</h2><div class="big">${chal.score}</div><p>You'll face exactly the same serves. Beat ${chal.score} and send it back.</p><div class="row"><button id="go">Take the challenge</button></div>`);
+  }else{seed=1+Math.floor(Math.random()*999999);$('toBeatBox').hidden=true;
+    show(`<h2>Return the serve</h2><p>The machine serves faster and faster. Drag to move your racket. One miss and you're out.</p><p>Then send your exact serves to a friend and see who lasts longer.</p><div class="row"><button id="go">Play</button><button class="ghost" id="code">I have a code</button></div>`);
+    $('code').onclick=()=>{show(`<h2>Enter a challenge code</h2><input id="ci" placeholder="v1-123456-23-Sam" aria-label="Challenge code"><div class="row"><button id="cgo">Play it</button><button class="ghost" id="cback">Back</button></div><p id="cerr" class="hint"></p>`);
+      $('cgo').onclick=()=>{const c=parseCode($('ci').value);if(!c){$('cerr').textContent='That code doesn\'t look right. It should look like v1-123456-23-Sam.';return}location.hash=$('ci').value.trim();menu()};$('cback').onclick=menu}}
+  $('go').onclick=start;
+}
+function start(){hide();phase='play';i=0;score=0;setScore();beatShown=false;px=targetX=0.5;nextServe(0.6);initAudio()}
+function nextServe(delay){const s=serve(seed,i);ball={x:s.x0,y:0.1,vx:s.vx,vy:s.vy,state:'wait',t:delay,s}}
+function over(){phase='over';sfx('miss');
+  const name=cleanName(store.get('rd-name',''));
+  let head;
+  if(chal){head=score>chal.score?`<h2>You beat ${chal.name}!</h2>`:score===chal.score?`<h2>Dead heat with ${chal.name}</h2>`:`<h2>${chal.name} wins this one</h2>`}
+  else head=`<h2>Rally over</h2>`;
+  show(`${head}<div class="big">${score}</div><p>${chal?`${chal.name} ${chal.score} · you ${score}`:'serves returned'}</p>
+   <input id="nm" maxlength="12" placeholder="Your name" value="${name}" aria-label="Your name">
+   <div class="row"><button id="send">${chal?'Send it back':'Challenge a friend'}</button><button class="ghost" id="again">Play again</button></div>
+   <div id="out" hidden></div>`);
+  $('again').onclick=()=>{if(!chal)seed=1+Math.floor(Math.random()*999999);start()};
+  $('send').onclick=()=>{const n=cleanName($('nm').value)||'Someone';store.set('rd-name',n);
+    // a rematch keeps the same serves so the comparison stays fair
+    const code=makeCode(seed,score,n),url=BASE+'#'+code;
+    const text=chal?`${n} ${score}, ${chal.name} ${chal.score}. Same serves, your turn: ${url}`:`I returned ${score} serves in Rally Duel. Same serves, can you beat me? ${url}`;
+    $('out').hidden=false;$('out').innerHTML=`<div class="link" id="lt">${text.replace(/</g,'&lt;')}</div><p class="hint">Code: ${code}</p>`;
+    const b=$('send');navigator.clipboard?.writeText(text).then(()=>b.textContent='Copied, now paste it to a friend',()=>{b.textContent='Copy the text above'})||(b.textContent='Copy the text above')}
+}
+
+// ---- input ----
+const stage=$('stage');
+function toX(e){const b=stage.getBoundingClientRect();return Math.max(0,Math.min(1,(e.clientX-b.left)/b.width))}
+stage.addEventListener('pointerdown',e=>{if(phase!=='play')return;stage.setPointerCapture?.(e.pointerId);targetX=toX(e)});
+stage.addEventListener('pointermove',e=>{if(phase!=='play')return;if(e.pointerType==='mouse'||e.buttons||e.pressure>0)targetX=toX(e)});
+addEventListener('keydown',e=>{keys[e.key]=1;if((e.key==='Enter'||e.key===' ')&&phase!=='play'){const g=$('go')||$('again');g&&g.click()}});
+addEventListener('keyup',e=>{keys[e.key]=0});
+addEventListener('hashchange',()=>{if(phase!=='play')menu()});
+
+// ---- sound ----
+let ac=null;function initAudio(){if(ac)return;try{ac=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}}
+function sfx(k){if(!ac)return;const o=ac.createOscillator(),g=ac.createGain();const f={hit:520,serve:260,miss:120,beat:880}[k];
+  o.type=k==='miss'?'sawtooth':'square';o.frequency.setValueAtTime(f,ac.currentTime);if(k==='miss')o.frequency.exponentialRampToValueAtTime(60,ac.currentTime+.4);
+  g.gain.setValueAtTime(.08,ac.currentTime);g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+(k==='miss'?.45:.09));o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+.5)}
+
+// ---- simulation ----
+function step(dt){
+  if(phase!=='play'||!ball)return;
+  if(keys.ArrowLeft)targetX=Math.max(0,targetX-1.7*dt);if(keys.ArrowRight)targetX=Math.min(1,targetX+1.7*dt);
+  px+= (targetX-px)*Math.min(1,dt*28);           // racket follows the finger quickly but not instantly
+  const w=racketW(i);px=Math.max(w/2,Math.min(1-w/2,px));
+  if(ball.state==='wait'){ball.t-=dt;if(ball.t<=0){ball.state='in';sfx('serve')}return}
+  if(ball.state==='back'){ball.t-=dt;const k=1-Math.max(0,ball.t)/0.42;ball.x=ball.bx+(0.5-ball.bx)*k;ball.y=PY-(PY-0.1)*k;
+    if(ball.t<=0){i++;nextServe(0.35)}return}
+  ball.x+=ball.vx*dt;ball.y+=ball.vy*dt;
+  if(ball.x<BR){ball.x=2*BR-ball.x;ball.vx=-ball.vx}if(ball.x>1-BR){ball.x=2*(1-BR)-ball.x;ball.vx=-ball.vx}
+  if(ball.state==='in'&&ball.y>=PY){
+    if(Math.abs(ball.x-px)<=w/2+BR){score++;setScore();sfx('hit');ball.state='back';ball.t=0.42;ball.bx=ball.x;
+      if(chal&&!beatShown&&score>chal.score){beatShown=true;sfx('beat')}}
+    else ball.state='out';
+  }
+  if(ball.state==='out'&&ball.y>FH+0.1)over();
+}
+
+// ---- drawing ----
+let W=0,H=0,dpr=1,sc=1;
+function resize(){dpr=Math.min(2,devicePixelRatio||1);const maxH=Math.max(380,innerHeight-170);W=Math.min(stage.parentElement.clientWidth,maxH/FH);H=W*FH;
+  stage.style.width=W+'px';stage.style.margin='0 auto';cv.width=W*dpr;cv.height=H*dpr;cv.style.height=H+'px';ctx.setTransform(dpr,0,0,dpr,0,0);sc=W}
+const cv=$('cv'),ctx=cv.getContext('2d');addEventListener('resize',resize);
+function draw(t){
+  const X=v=>v*sc,Y=v=>v*sc;ctx.clearRect(0,0,W,H);
+  for(let k=0;k<8;k++){ctx.fillStyle=k%2?css('--court'):css('--court2');ctx.fillRect(0,Y(k*FH/8),W,Y(FH/8)+1)}
+  ctx.strokeStyle=css('--line');ctx.lineWidth=3;ctx.strokeRect(X(.04),Y(.04),X(.92),Y(FH-.08));
+  ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(X(.5),Y(.42));ctx.lineTo(X(.5),Y(FH-.42));ctx.moveTo(X(.04),Y(.42));ctx.lineTo(X(.96),Y(.42));ctx.moveTo(X(.04),Y(FH-.42));ctx.lineTo(X(.96),Y(FH-.42));ctx.stroke();
+  // net
+  ctx.fillStyle='rgba(255,255,255,.85)';ctx.fillRect(0,Y(FH/2)-2,W,4);ctx.fillStyle='rgba(0,0,0,.18)';for(let x=0;x<W;x+=8)ctx.fillRect(x,Y(FH/2)-8,1,16);
+  // machine
+  const mx=ball&&(ball.state==='wait'||ball.state==='in')?ball.s.x0:0.5;
+  ctx.fillStyle=css('--machine');ctx.beginPath();ctx.roundRect?ctx.roundRect(X(mx)-22,Y(.03),44,22,6):ctx.rect(X(mx)-22,Y(.03),44,22);ctx.fill();
+  if(ball&&ball.state==='wait'){ctx.fillStyle=css('--gold');ctx.globalAlpha=.5+.5*Math.sin(t/60);ctx.beginPath();ctx.arc(X(mx),Y(.1),6,0,7);ctx.fill();ctx.globalAlpha=1}
+  // racket
+  if(phase==='play'||phase==='over'){const w=racketW(i);ctx.fillStyle=css('--paddle');ctx.beginPath();ctx.roundRect?ctx.roundRect(X(px-w/2),Y(PY)+2,X(w),10,5):ctx.rect(X(px-w/2),Y(PY)+2,X(w),10);ctx.fill()}
+  // ball + shadow
+  if(ball&&ball.state!=='wait'){ctx.fillStyle='rgba(0,0,0,.25)';ctx.beginPath();ctx.ellipse(X(ball.x)+4,Y(ball.y)+6,X(BR),X(BR)*.6,0,0,7);ctx.fill();
+    ctx.fillStyle=css('--ball');ctx.beginPath();ctx.arc(X(ball.x),Y(ball.y),X(BR),0,7);ctx.fill()}
+  // serve counter + speed
+  if(phase==='play'&&ball){ctx.fillStyle='rgba(255,255,255,.8)';ctx.font='600 12px '+css('--body');ctx.textAlign='left';ctx.fillText(`Serve ${i+1} · ${(ball.s.speed/0.85).toFixed(1)}×`,X(.06),Y(FH-.06));
+    if(beatShown){ctx.fillStyle=css('--gold');ctx.textAlign='right';ctx.fillText(`Ahead of ${chal.name}`,X(.94),Y(FH-.06))}}
+}
+let last=performance.now();
+function frame(t){requestAnimationFrame(frame);const dt=Math.min(.033,(t-last)/1000);last=t;
+  // sub-steps keep fast balls from skipping the racket line
+  for(let k=0;k<4;k++)step(dt/4);draw(t)}
+resize();menu();requestAnimationFrame(frame);
+window.__rd={serve,racketW,parseCode,makeCode,PY,BR,FH};
+})();
+</script>
+
+</body></html>

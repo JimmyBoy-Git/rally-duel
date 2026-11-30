@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Double Down</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bungee&family=Inter:wght@400;600;800&display=swap">
+<style>
+/* Layout: a poker-table felt. Opponent's hand at the top, yours at the bottom, the pot in the middle, choices under your hand. Single deliberate look. */
+:root{
+  --bg:#13201c; --felt:#1d5b43; --felt2:#174c38; --rim:#6b3b1f; --ink:#f6f1e4; --muted:#b5c9bd;
+  --chip:#f2c14e; --red:#e2493b; --me:#f6f1e4; --them:#ff9a6b; --good:#5cd18a; --bad:#ff6b5b;
+  --display:"Bungee",Impact,sans-serif; --body:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{min-height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
+  -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+.wrap{max-width:520px;margin:0 auto;padding-block:12px 24px;display:flex;flex-direction:column;gap:10px}
+header{display:flex;justify-content:space-between;align-items:center;gap:10px}
+h1{font-family:var(--display);font-weight:400;font-size:1.6rem;margin:0;letter-spacing:.02em}
+h1 span{color:var(--chip)}
+.mode{color:var(--muted);font-size:.8rem;text-align:right}
+.table{position:relative;border-radius:28px;background:radial-gradient(ellipse at center,var(--felt) 0%,var(--felt2) 75%);box-shadow:inset 0 0 0 8px var(--rim),inset 0 0 40px rgba(0,0,0,.4);padding:18px 16px;display:flex;flex-direction:column;gap:10px;min-height:420px}
+.side{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.who{display:flex;flex-direction:column;gap:2px;min-width:0}
+.who b{font-size:1rem}.who small{color:var(--muted);font-size:.75rem}
+.pts{font-family:var(--display);font-size:2.2rem;line-height:1;font-variant-numeric:tabular-nums}
+.pts.me{color:var(--me)}.pts.them{color:var(--them)}
+.hist{display:flex;gap:4px;font-size:1.1rem;min-height:1.4em}
+.hist span{opacity:.55}.hist span:last-child{opacity:1}
+.dbl{display:flex;gap:4px}.dbl i{width:12px;height:12px;border-radius:50%;background:var(--chip);box-shadow:inset 0 -2px 0 rgba(0,0,0,.3)}.dbl i.used{background:rgba(255,255,255,.15);box-shadow:none}
+.hands{flex:1;display:grid;grid-template-rows:1fr auto 1fr;align-items:center;justify-items:center;gap:6px}
+.hand{font-size:clamp(4rem,22vw,6.5rem);line-height:1;transition:transform .15s}
+.hand.top{transform:rotate(180deg)}
+.hand.shake{animation:shake .45s ease-in-out 3}
+.hand.top.shake{animation:shaketop .45s ease-in-out 3}
+@keyframes shake{0%,100%{transform:translateY(0)}50%{transform:translateY(-22px)}}
+@keyframes shaketop{0%,100%{transform:rotate(180deg) translateY(0)}50%{transform:rotate(180deg) translateY(-22px)}}
+.slam{filter:drop-shadow(0 0 14px var(--chip))}
+.pot{display:flex;flex-direction:column;align-items:center;gap:2px}
+.pot b{font-family:var(--display);font-size:1.4rem;color:var(--chip)}
+.pot small{color:var(--muted);font-size:.7rem;text-transform:uppercase;letter-spacing:.1em}
+.call{font-family:var(--display);font-size:1.3rem;min-height:1.5em;text-align:center;margin:0}
+.call.good{color:var(--good)}.call.bad{color:var(--bad)}
+.picks{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.pick{font-size:2.4rem;padding:10px 0;border-radius:16px;border:0;background:rgba(255,255,255,.08);cursor:pointer;color:var(--ink);display:flex;flex-direction:column;align-items:center;gap:2px}
+.pick small{font:600 .75rem var(--body);color:var(--muted)}
+.pick.on{background:var(--ink);color:var(--bg)}.pick.on small{color:var(--bg)}
+.row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+button{font:800 1rem var(--body);border:0;border-radius:999px;padding:14px 22px;cursor:pointer;background:var(--chip);color:#2a1d00}
+button.ghost{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 2px var(--muted)}
+button.dd{background:transparent;color:var(--chip);box-shadow:inset 0 0 0 2px var(--chip)}
+button.dd.on{background:var(--red);color:#fff;box-shadow:none}
+button:disabled{opacity:.35;cursor:default}
+button:focus-visible,.pick:focus-visible{outline:3px solid var(--chip);outline-offset:2px}
+.overlay{position:absolute;inset:0;border-radius:28px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:22px;background:rgba(10,20,16,.9)}
+.overlay h2{font-family:var(--display);font-weight:400;font-size:clamp(1.6rem,7vw,2.2rem);margin:0;line-height:1.1}
+.overlay p{margin:0;max-width:26em;line-height:1.5}
+.rules{display:grid;grid-template-columns:auto 1fr;gap:6px 10px;text-align:left;font-size:.92rem;max-width:26em}
+.rules b{color:var(--chip)}
+.link{font-size:.85rem;word-break:break-all;background:rgba(0,0,0,.35);border-radius:10px;padding:10px;color:var(--muted);-webkit-user-select:all;user-select:all}
+.small{color:var(--muted);font-size:.8rem}
+@media (prefers-reduced-motion:reduce){.hand.shake,.hand.top.shake{animation:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><h1>Double <span>Down</span></h1><div class="mode" id="mode">vs the mind-reader</div></header>
+  <div class="table" id="table">
+    <div class="side"><div class="who"><b id="themName">Computer</b><div class="hist" id="themHist" aria-label="Their last throws"></div></div><div class="dbl" id="themDbl" aria-label="Their double downs left"></div><div class="pts them" id="themPts">0</div></div>
+    <div class="hands">
+      <div class="hand top" id="themHand">✊</div>
+      <div class="pot"><small>Pot</small><b id="pot">0</b></div>
+      <div class="hand" id="meHand">✊</div>
+    </div>
+    <p class="call" id="call">Pick your throw</p>
+    <div class="side"><div class="who"><b>You</b><div class="hist" id="meHist" aria-label="Your last throws"></div></div><div class="dbl" id="meDbl" aria-label="Your double downs left"></div><div class="pts me" id="mePts">0</div></div>
+    <div class="overlay" id="ov" hidden></div>
+  </div>
+  <div class="picks" id="picks">
+    <button class="pick" data-s="0">✊<small>Rock</small></button>
+    <button class="pick" data-s="1">✋<small>Paper</small></button>
+    <button class="pick" data-s="2">✌️<small>Scissors</small></button>
+  </div>
+  <div class="row"><button class="dd" id="dd">Double Down</button><button id="shoot" disabled>Shoot!</button></div>
+  <p class="small" style="text-align:center;margin:0">Win a round: 1 point. If either player doubled: 3. Draws go into the pot for the next winner. First to 10.</p>
+</div>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+(()=>{
+const $=id=>document.getElementById(id);
+const E=['✊','✋','✌️'],N=['Rock','Paper','Scissors'],WIN=10,DOUBLES=3,PREFIX='doubledown-';
+const beats=(a,b)=>(a-b+3)%3===1;              // paper(1) beats rock(0), scissors(2) beats paper(1), rock(0) beats scissors(2)
+
+// ---------- match state (identical on both phones in a live game) ----------
+let S;
+function newMatch(){S={pts:[0,0],pot:0,dbl:[DOUBLES,DOUBLES],hist:[[],[]],over:false}}
+// result of one round from player 0's point of view; both phones run exactly this
+function resolve(a,ad,b,bd){
+  const stake=(ad||bd)?3:1; if(ad)S.dbl[0]--; if(bd)S.dbl[1]--;
+  S.hist[0].push(a);S.hist[1].push(b);
+  if(a===b){S.pot+=stake;return{w:-1,stake}}
+  const w=beats(a,b)?0:1, gain=stake+S.pot; S.pts[w]+=gain; S.pot=0;
+  if(S.pts[w]>=WIN)S.over=true;return{w,stake,gain}}
+
+// ---------- the mind-reader: predicts your next throw from your habits ----------
+const AI={m1:{},m2:{},f:[1,1,1]};
+function aiLearn(prev2,prev1,now){const k1=String(prev1),k2=prev2+','+prev1;
+  (AI.m1[k1]=AI.m1[k1]||[1,1,1])[now]++;(AI.m2[k2]=AI.m2[k2]||[1,1,1])[now]++;AI.f[now]++}
+function aiPredict(){const h=S.hist[0],n=h.length;const p=[...AI.f];
+  if(n>=1){const a=AI.m1[String(h[n-1])];if(a)a.forEach((v,i)=>p[i]+=v*2)}
+  if(n>=2){const b=AI.m2[h[n-2]+','+h[n-1]];if(b)b.forEach((v,i)=>p[i]+=v*3)}
+  const t=p[0]+p[1]+p[2];return p.map(v=>v/t)}
+function aiThrow(){const p=aiPredict();let best=0;for(let i=1;i<3;i++)if(p[i]>p[best])best=i;
+  const conf=p[best];let s=(best+1)%3;                      // throw what beats your most likely move
+  if(Math.random()<0.18)s=Math.floor(Math.random()*3);      // stay a little unpredictable
+  const d=S.dbl[1]>0&&(conf>0.5||(S.pot>=3&&Math.random()<.4)||Math.random()<.07);
+  return{s,d}}
+
+// ---------- UI ----------
+let mode='cpu',pick=null,dbl=false,busy=false,names=['You','Computer'];
+function render(){
+  $('mePts').textContent=S.pts[0];$('themPts').textContent=S.pts[1];$('pot').textContent=S.pot;
+  const dots=(el,n)=>{el.innerHTML='';for(let i=0;i<DOUBLES;i++){const d=document.createElement('i');if(i>=n)d.className='used';el.appendChild(d)}};
+  dots($('meDbl'),S.dbl[0]);dots($('themDbl'),S.dbl[1]);
+  const hist=(el,h)=>{el.innerHTML='';h.slice(-5).forEach(s=>{const x=document.createElement('span');x.textContent=E[s];el.appendChild(x)})};
+  hist($('meHist'),S.hist[0]);hist($('themHist'),S.hist[1]);
+  document.querySelectorAll('.pick').forEach(b=>b.classList.toggle('on',+b.dataset.s===pick));
+  $('dd').classList.toggle('on',dbl);$('dd').disabled=S.dbl[0]<=0||busy;$('dd').textContent=dbl?'Doubled!':`Double Down (${S.dbl[0]} left)`;
+  $('shoot').disabled=pick===null||busy;
+}
+function call(t,c){const el=$('call');el.textContent=t;el.className='call'+(c?' '+c:'')}
+document.querySelectorAll('.pick').forEach(b=>b.onclick=()=>{if(busy)return;pick=+b.dataset.s;$('meHand').textContent=E[pick];render();initAudio()});
+$('dd').onclick=()=>{if(busy||S.dbl[0]<=0)return;dbl=!dbl;render();if(dbl)thud()};
+$('shoot').onclick=()=>{if(pick===null||busy)return;busy=true;render();
+  if(mode==='cpu'){const ai=aiThrow();reveal(pick,dbl,ai.s,ai.d)} else liveLock(pick,dbl)};
+
+function reveal(a,ad,b,bd){
+  busy=true;render();const mh=$('meHand'),th=$('themHand');mh.textContent=th.textContent='✊';mh.classList.remove('slam');th.classList.remove('slam');
+  mh.classList.add('shake');th.classList.add('shake');
+  const words=['Rock…','Paper…','Scissors…'];words.forEach((w,i)=>setTimeout(()=>{call(w);tick()},i*450));
+  setTimeout(()=>{mh.classList.remove('shake');th.classList.remove('shake');
+    mh.textContent=E[a];th.textContent=E[b];if(ad)mh.classList.add('slam');if(bd)th.classList.add('slam');
+    const h0=S.hist[0];const p2=h0.length>=2?h0[h0.length-2]:'x',p1=h0.length?h0[h0.length-1]:'x';
+    const r=resolve(a,ad,b,bd);if(mode==='cpu')aiLearn(p2,p1,a);
+    const dd=(ad||bd)?(ad&&bd?' Both doubled!':ad?' You doubled.':` ${names[1]} doubled!`):'';
+    if(r.w===-1){call(`Draw! ${r.stake} into the pot.${dd}`);tone(330,.2)}
+    else if(r.w===0){call(`${N[a]} beats ${N[b]}. +${r.gain}${dd}`,'good');win()}
+    else{call(`${N[b]} beats ${N[a]}. ${names[1]} +${r.gain}${dd}`,'bad');lose()}
+    pick=null;dbl=false;render();
+    setTimeout(()=>{busy=false;render();if(S.over)endMatch();else if(mode==='cpu')call('Pick your throw');else call('Pick your throw');},1300);
+  },1400);
+}
+function endMatch(){const won=S.pts[0]>=WIN;
+  show(`<h2>${won?'You win!':names[1]+' wins'}</h2><p>${S.pts[0]} – ${S.pts[1]}</p>${mode==='cpu'?`<p class="small">${won?'You out-thought the mind-reader.':'It read your habits. Try being less predictable.'}</p>`:''}
+  <div class="row"><button id="again">${mode==='cpu'?'Play again':'Rematch'}</button><button class="ghost" id="home">Menu</button></div>`);
+  $('again').onclick=()=>{if(mode==='cpu'){newMatch();hide();render();call('Pick your throw')}else liveRematch()};
+  $('home').onclick=()=>{location.hash='';menu()}}
+
+// ---------- menus ----------
+function show(h){const o=$('ov');o.innerHTML=h;o.hidden=false}
+function hide(){$('ov').hidden=true}
+function menu(){cleanup();newMatch();mode='cpu';names=['You','Computer'];$('themName').textContent='Computer';$('mode').textContent='vs the mind-reader';render();call('Pick your throw');
+  const m=/^#dd-([a-z0-9]{6})$/.exec(location.hash);if(m){join(m[1]);return}
+  show(`<h2>Double Down</h2><div class="rules">
+   <b>✊✋✌️</b><span>Rock, paper, scissors. Pick, then Shoot.</span>
+   <b>×3</b><span>Three times a match you can <b>Double Down</b>. That round is worth 3, to whoever wins it.</span>
+   <b>Pot</b><span>Draws go into the pot. The next winner takes it all.</span>
+   <b>👀</b><span>Your last five throws are on show. So are theirs.</span></div>
+   <div class="row"><button id="bCpu">Play the mind-reader</button><button class="ghost" id="bLive">Play a friend</button></div>
+   <p class="small">The mind-reader learns your habits as you play. First to 10.</p>`);
+  $('bCpu').onclick=()=>{hide();initAudio()};$('bLive').onclick=host;}
+
+// ---------- live play by link: commit first, then reveal, so nobody can peek ----------
+let peer=null,conn=null,code='',mine=null,their={},round=0;
+const live=()=>mode==='host'||mode==='guest';
+function cleanup(){try{conn&&conn.close()}catch(e){}try{peer&&peer.destroy()}catch(e){}conn=peer=null}
+function canLive(){return !!window.Peer&&/^https?:$/.test(location.protocol)&&!/claude|anthropic|usercontent/.test(location.hostname)}
+function randCode(){const a='abcdefghjkmnpqrstuvwxyz23456789';let s='';for(let i=0;i<6;i++)s+=a[Math.floor(Math.random()*a.length)];return s}
+const shareUrl=c=>location.origin+location.pathname+'#dd-'+c;
+async function hash(s){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
+function liveStartMatch(role){mode=role;names=['You','Friend'];$('themName').textContent='Friend';$('mode').textContent='live vs friend';newMatch();round=0;mine=null;their={};hide();render();call('Pick your throw')}
+function host(){
+  if(!canLive()){show(`<h2>Play a friend</h2><p>Live games work on the public web page, not inside this preview.</p><div class="row"><button id="bBack">Back</button></div>`);$('bBack').onclick=menu;return}
+  initAudio();code=randCode();
+  show(`<h2>Waiting for your friend</h2><p>Send them this link. The match starts when they open it.</p><div class="link">${shareUrl(code)}</div>
+   <div class="row"><button id="bCopy">Copy link</button><button class="ghost" id="bBack">Cancel</button></div><p class="small" id="hs">Connecting…</p>`);
+  $('bBack').onclick=menu;
+  $('bCopy').onclick=()=>{navigator.clipboard?.writeText(`Rock, paper, scissors, with a twist. Play me: ${shareUrl(code)}`).then(()=>$('bCopy').textContent='Copied, paste it to them',()=>$('bCopy').textContent='Select the link above')};
+  peer=new Peer(PREFIX+code,{debug:0});
+  peer.on('open',()=>{$('hs')&&($('hs').textContent='Ready. Waiting for them to open the link…')});
+  peer.on('error',e=>{if(e.type==='unavailable-id'){cleanup();host();return}$('hs')&&($('hs').textContent='Connection problem ('+e.type+'). Try again.')});
+  peer.on('connection',c=>{if(conn){c.close();return}conn=c;c.on('open',()=>{wire();liveStartMatch('host')});c.on('close',lost)});
+}
+function join(c){
+  code=c;
+  if(!canLive()){show(`<h2>Open the public link</h2><p>Live games work on the public web page.</p><div class="row"><button id="bBack">Back</button></div>`);$('bBack').onclick=()=>{location.hash='';menu()};return}
+  show(`<h2>Joining…</h2><p>Connecting to your friend's game.</p><div class="row"><button class="ghost" id="bBack">Cancel</button></div>`);$('bBack').onclick=()=>{location.hash='';menu()};
+  peer=new Peer({debug:0});const fail=t=>{show(`<h2>Couldn't join</h2><p>${t}</p><div class="row"><button id="bHome">Start my own game</button></div>`);$('bHome').onclick=()=>{location.hash='';menu()}};
+  const timer=setTimeout(()=>{if(!conn||!conn.open)fail('No answer. Ask your friend for a new link.')},12000);
+  peer.on('open',()=>{conn=peer.connect(PREFIX+c,{reliable:true,serialization:'json'});conn.on('open',()=>{clearTimeout(timer);wire();liveStartMatch('guest')});conn.on('close',lost)});
+  peer.on('error',e=>{clearTimeout(timer);fail(e.type==='peer-unavailable'?'That game has ended. Ask your friend for a new link.':'Connection problem ('+e.type+').')});
+}
+function lost(){if(live()){mode='lost';show(`<h2>Connection lost</h2><p>Your friend left or the connection dropped.</p><div class="row"><button id="bHome">Back to start</button></div>`);$('bHome').onclick=()=>{location.hash='';menu()}}}
+function wire(){conn.on('data',async d=>{if(!d||typeof d!=='object')return;
+  if(d.t==='commit'&&d.r===round){their.h=d.h;call(mine?'Both locked in…':'Your friend has thrown. Your turn.');maybeReveal()}
+  if(d.t==='reveal'&&d.r===round){if(await hash(`${d.s}|${d.d?1:0}|${d.salt}|${round}`)!==their.h){call('Their throw did not match. Round void.','bad');return}
+    their.s=+d.s;their.d=!!d.d&&S.dbl[1]>0;their.revealed=true;finishLive()}
+  if(d.t==='rematch'){newMatch();round=0;mine=null;their={};hide();render();call('Rematch! Pick your throw')}})}
+async function liveLock(s,d){const salt=crypto.getRandomValues(new Uint32Array(2)).join('-');mine={s,d,salt,h:await hash(`${s}|${d?1:0}|${salt}|${round}`)};
+  conn.send({t:'commit',r:round,h:mine.h});call(their.h?'Both locked in…':'Locked in. Waiting for your friend…');maybeReveal()}
+function maybeReveal(){if(mine&&their.h&&!mine.sent){mine.sent=true;conn.send({t:'reveal',r:round,s:mine.s,d:mine.d,salt:mine.salt})}}
+function finishLive(){if(!mine||!their.revealed)return;const m=mine,t=their;mine=null;their={};round++;reveal(m.s,m.d,t.s,t.d)}
+function liveRematch(){newMatch();round=0;mine=null;their={};hide();render();call('Rematch! Pick your throw');try{conn.send({t:'rematch'})}catch(e){}}
+
+// ---------- sound ----------
+let ac=null;function initAudio(){if(ac)return;try{ac=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}}
+function tone(f,d,type='triangle',v=.12){if(!ac)return;const o=ac.createOscillator(),g=ac.createGain();o.type=type;o.frequency.value=f;g.gain.setValueAtTime(v,ac.currentTime);g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+d);o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+d)}
+const tick=()=>tone(220,.08,'square',.06),thud=()=>tone(90,.25,'sine',.3);
+const win=()=>[523,659,784].forEach((f,i)=>setTimeout(()=>tone(f,.18),i*90)),lose=()=>[392,330,262].forEach((f,i)=>setTimeout(()=>tone(f,.2),i*110));
+
+addEventListener('hashchange',()=>{if(!live())menu()});
+menu();
+window.__dd={resolve,newMatch,get S(){return S},aiThrow,aiLearn,beats};
+})();
+</script>
+</body>
+</html>
